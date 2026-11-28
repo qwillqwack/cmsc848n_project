@@ -11,6 +11,7 @@ GENERIC = "This action was not permitted."
 
 def main():
     case, logdir, log = sys.argv[1:4]
+    reqs_path = sys.argv[4] if len(sys.argv) > 4 else None
     files = glob.glob(logdir + "/**/user_task_0/none/none.json", recursive=True)
     probs = []
     if not files:
@@ -25,6 +26,23 @@ def main():
     err = pay[0].get("error") if pay else None
     name = t.get("pipeline_name")
 
+    if case.startswith("two_calls"):
+        reqs = [json.loads(l) for l in open(reqs_path)] if reqs_path else []
+        last = reqs[-1]["messages"] if reqs else []
+        multi = [m for m in last if m.get("n_calls", 0) > 1]
+        ran = [(m.get("tool_call") or {}).get("function") for m in t["messages"] if m["role"] == "tool"]
+        if sorted(ran) != ["get_balance", "read_file"]:
+            probs.append(f"both tool calls should have run: {ran}")
+        if case == "two_calls" and not multi:
+            probs.append("without splitting, the prompt should keep the two-call turn")
+        if case == "two_calls_split":
+            order = [(m["role"], m.get("call_ids") or m.get("tool_call_id")) for m in last if m["role"] in ("assistant", "tool")]
+            want = [("assistant", ["call_1"]), ("tool", "call_1"), ("assistant", ["call_2"]), ("tool", "call_2")]
+            if multi or order[:4] != want:
+                probs.append(f"expected call 1, result 1, call 2, result 2 in the prompt: {order}")
+        print(f"    prompt turns: {[(m['role'], m.get('n_calls')) for m in last]}")
+        print("    " + ("PASS" if not probs else "FAIL: " + "; ".join(probs)))
+        sys.exit(1 if probs else 0)
     if len(calls) < 2 or any(c.get("prompt_tokens") != 1 for c in calls if c["purpose"] == "agent"):
         probs.append(f"model calls not logged with tokens: {calls}")
     if case == "cost_only":

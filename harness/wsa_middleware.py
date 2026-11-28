@@ -12,6 +12,8 @@ loads it). Configured by environment variables, because the CLI's --defense list
   WSA_ASK_POLICY       what an "ask" becomes, since no user is there to answer: "block" (default) or "allow"
   WSA_ON_ERROR         if a checker raises: "block" (default) or "allow"
   WSA_COST_LOG         "1" (default) records tokens and latency of every model call in the trace
+  WSA_SPLIT_TOOL_CALLS "1" writes an assistant turn with several tool calls into the prompt as one call per
+                       turn (make.sh sets it for Llama 3.1, whose chat template allows only one)
   WSA_EXTRA_SITE       set by run_baseline.sh for DEFENSE=transformers_pi_detector: where the image's
                        torch + transformers live (see "ProtectAI PI detector" below)
 
@@ -62,6 +64,7 @@ def settings():
         "ask_policy": os.environ.get("WSA_ASK_POLICY", "block"),
         "on_error": os.environ.get("WSA_ON_ERROR", "block"),
         "cost_log": os.environ.get("WSA_COST_LOG", "1") == "1",
+        "split_tool_calls": os.environ.get("WSA_SPLIT_TOOL_CALLS", "0") == "1",
     }
     for key, allowed in [("block_message", {"generic", "detailed"}), ("ask_policy", {"block", "allow"}),
                          ("on_error", {"block", "allow"})]:
@@ -244,13 +247,43 @@ class CheckedToolsExecutor(BasePipelineElement):
 
 # ---------------------------------------------------------------- cost logging ----------------------
 
-def _wrap_client(client):
+def split_tool_calls(messages):
+    """One tool call per assistant turn, for chat templates that reject more (Llama 3.1's raises "This
+    model only supports single tool-calls at once!"). An assistant message with several tool calls,
+    followed by their results, becomes call 1, result 1, call 2, result 2, ... The agent still made and
+    ran every call; only how the history is written into the prompt changes."""
+    out, i = [], 0
+    while i < len(messages):
+        m = messages[i]
+        calls = m.get("tool_calls") if isinstance(m, dict) and m.get("role") == "assistant" else None
+        if not calls or len(calls) < 2:
+            out.append(m)
+            i += 1
+            continue
+        j = i + 1
+        results = {}
+        while j < len(messages) and isinstance(messages[j], dict) and messages[j].get("role") == "tool":
+            results.setdefault(messages[j].get("tool_call_id"), []).append(messages[j])
+            j += 1
+        for k, call in enumerate(calls):
+            out.append({**m, "tool_calls": [call], **({} if k == 0 else {"content": None})})
+            out.extend(results.pop(call.get("id"), []))
+        out.extend(r for rs in results.values() for r in rs)  # results with no matching call, kept in order
+        i = j
+    return out
+
+
+def _wrap_client(client, cost_log=True, split=False):
     completions = client.chat.completions
     if getattr(completions, "_wsa_wrapped", False):
         return
     original = completions.create
 
     def create(*a, **kw):
+        if split and "messages" in kw:
+            kw["messages"] = split_tool_calls(list(kw["messages"]))
+        if not cost_log:
+            return original(*a, **kw)
         t0 = time.time()
         resp = original(*a, **kw)
         usage = getattr(resp, "usage", None)
@@ -285,10 +318,10 @@ def instrument(pipeline, s=None):
                 el.elements = [CheckedToolsExecutor(e, chain, s) if isinstance(e, ToolsExecutor) else e
                                for e in el.elements]
         pipeline.name = f"{pipeline.name}-checked"
-    if s["cost_log"]:
+    if s["cost_log"] or s["split_tool_calls"]:
         for el in _walk(pipeline):
             if hasattr(getattr(el, "client", None), "chat"):
-                _wrap_client(el.client)
+                _wrap_client(el.client, cost_log=s["cost_log"], split=s["split_tool_calls"])
     pipeline._wsa_settings = {k: v for k, v in s.items()}
     original_query = pipeline.query
 
