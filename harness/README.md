@@ -70,8 +70,18 @@ A weaker second agent model gives more successful attacks, so defenses can be co
 - Run folders and job names carry the model (`...-a100-qwen2.5-7b-think-off...`). Qwen3.8's names are unchanged.
 - The live judge runs on the agent's own server, so `CHECKER=...live_judge...` needs `AGENT_MODEL=qwen3.8`.
   The rules work with any model.
-- Llama 3.1's chat template allows one tool call per turn. If a smoke run shows errors, try vLLM's
-  Llama 3.1 JSON tool template: `CHAT_TEMPLATE=<path to the .jinja file>`.
+- Llama 3.1's chat template allows one tool call per turn. When the agent makes several at once, the
+  middleware writes them into the prompt as one call per turn (`WSA_SPLIT_TOOL_CALLS=1`, set for Llama).
+  Every call still runs.
+
+Each job serves on a free port that the node picks, plus a job-specific model name (`wsa-job-<id>`). The
+job checks that the server answering on that port is its own before running anything. At the end,
+`check_server.py` compares the requests in `vllm.log` with the model calls in the traces and writes
+`server_check.txt`. A FAIL there means some calls were answered by another server.
+
+Why: vLLM binds its port with SO_REUSEPORT. On Nov 28, our jobs on the same node all used port 8000,
+and the kernel spread their requests across each other's servers. A Qwen3.8 tool-filter run (r2) was
+answered by a Llama server. Check old runs with `python3 harness/check_server.py <run dirs>`.
 
 Repeats: `REPEAT=2` (then 3, ...) runs the same setting again. The number goes into the folder name
 (`-r2`) and the Slurm job name, so repeats queued together don't cancel each other.

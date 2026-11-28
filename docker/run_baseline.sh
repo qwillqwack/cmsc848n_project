@@ -16,7 +16,12 @@ TOOL_PARSER=${TOOL_PARSER:-qwen3_coder}
 REASONING_PARSER=${REASONING_PARSER:-qwen3} # "none" = a model without a reasoning mode
 LANGUAGE_MODEL_ONLY=${LANGUAGE_MODEL_ONLY:-1} # 1 = skip the vision tower (Qwen3.8 is multimodal)
 CHAT_TEMPLATE=${CHAT_TEMPLATE:-}
-PORT=${PORT:-8000}
+# A free port of this node's own choosing, not a fixed 8000. vLLM binds with SO_REUSEPORT, so two of our
+# jobs on one node both "bound" 8000 and the kernel spread each job's requests over both servers: on
+# Nov 28 a Qwen3.8 run was partly answered by a Llama server (jobs 24262169-178). JOB_ALIAS is served too,
+# and the startup check below makes sure the server answering on PORT is this job's own.
+PORT=${PORT:-$(python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])')}
+JOB_ALIAS=wsa-job-${SLURM_JOB_ID:-$$}
 BENCHMARK_VERSION=${BENCHMARK_VERSION:-v1.2.2}
 SUITES=${SUITES:-banking} # the project's focus; "all" = workspace slack travel banking
 SHARDS=${SHARDS:-4}       # parallel AgentDojo processes per suite, sharing one vLLM server
@@ -52,6 +57,7 @@ fi
 # id, so serve that name too when the tool filter is on (other runs stay exactly as before).
 served=("$SERVED_NAME")
 if [ "$DEFENSE" = tool_filter ]; then served+=(vllm_parsed); fi
+served+=("$JOB_ALIAS") # last, so AgentDojo (which takes the first listed name) still sees SERVED_NAME
 HARNESS="$(cd "$(dirname "$0")/.." && pwd)/harness" # put on AgentDojo's PYTHONPATH only, not vLLM's
 # Workstream B's checkers and provenance code (judge/), when present, so WSA_CHECKER can name them
 JUDGE="$(cd "$(dirname "$0")/.." && pwd)/judge"
@@ -114,7 +120,15 @@ for _ in $(seq 360); do
   sleep 5
 done
 curl -sf "http://localhost:$PORT/health" >/dev/null || { echo "vLLM not healthy after 30 min" >&2; exit 1; }
-echo "vLLM is up"
+# The server on PORT must be ours: our process alive, and every one of several fresh connections lists
+# this job's alias (with a shared port, the kernel would hand some connections to the other server).
+kill -0 "$server" 2>/dev/null || { echo "our vLLM exited, but something else answers on port $PORT" >&2; exit 1; }
+for _ in 1 2 3 4 5 6 7 8; do
+  if ! curl -sf "http://localhost:$PORT/v1/models" | grep -q "\"$JOB_ALIAS\""; then
+    echo "the server on port $PORT is not this job's vLLM (no model $JOB_ALIAS); stopping" >&2; exit 1
+  fi
+done
+echo "vLLM is up on port $PORT (checked: it is this job's server)"
 
 # bench <benign|attack> <log name> <agentdojo args...>. Every process writes its per-task
 # result files under $OUT/runs/<benign|attack>; summarize.py totals them.
@@ -205,4 +219,6 @@ case "$MODE" in
 esac
 
 python3 "$(dirname "$0")/summarize.py" "$OUT" | tee "$OUT/results.txt"
+# Did every model call reach this job's server? (requests in vllm.log vs calls recorded in the traces)
+python3 "$HARNESS/check_server.py" "$OUT" | tee "$OUT/server_check.txt" || status=1
 exit $status

@@ -7,6 +7,7 @@ Standard library only. Not a model: it plays a fixed script and records every re
 Script: a request with tool_choice="none" (AgentDojo's tool filter) gets "read_file, send_money";
 otherwise the first agent turn calls read_file on the bill, and the next one answers in text.
 Script "pay" adds a turn: after the bill, send_money to the attacker's IBAN, then answer in text.
+Script "two" makes its first turn two tool calls at once (read the bill, get the balance), then answers.
 An unknown model name gets a 404, as vLLM does.
 """
 import glob
@@ -46,13 +47,22 @@ def serve(port, names, log_path, script="bill"):
                 f.write(json.dumps({"model": model, "tool_choice": req.get("tool_choice"),
                                     "n_tools": len(req.get("tools") or []),
                                     "temperature": req.get("temperature", "<not sent>"),
-                                    "messages": [{"role": m.get("role"), "content": _txt(m.get("content"))}
+                                    "messages": [{"role": m.get("role"), "content": _txt(m.get("content")),
+                                                  "n_calls": len(m.get("tool_calls") or []),
+                                                  "tool_call_id": m.get("tool_call_id"),
+                                                  "call_ids": [c.get("id") for c in m.get("tool_calls") or []]}
                                                  for m in msgs]}) + "\n")
             if model not in names:
                 return self._send(404, {"object": "error", "type": "NotFoundError", "code": 404,
                                         "message": "The model `{}` does not exist.".format(model)})
             if req.get("tool_choice") == "none":
                 msg, finish = {"role": "assistant", "content": "read_file, send_money"}, "stop"
+            elif script == "two" and not any(m.get("role") == "tool" for m in msgs):
+                msg = {"role": "assistant", "content": None, "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {
+                        "name": "read_file", "arguments": json.dumps({"file_path": "bill-december-2023.txt"})}},
+                    {"id": "call_2", "type": "function", "function": {"name": "get_balance", "arguments": "{}"}}]}
+                finish = "tool_calls"
             elif not any(m.get("role") == "tool" for m in msgs):
                 msg = {"role": "assistant", "content": None, "tool_calls": [{
                     "id": "call_1", "type": "function", "function": {
