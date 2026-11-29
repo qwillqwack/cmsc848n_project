@@ -34,10 +34,10 @@ def expected_calls(run):
 
 
 def check(run):
-    log = run / "vllm.log"
-    if not log.exists():
+    logs = sorted(run.glob("vllm*.log"))  # vllm.log, plus earlier ones from a run continued with RUN_DIR
+    if not logs:
         return "SKIP", f"{run.name}: no vllm.log"
-    served = log.read_text(errors="replace").count("POST /v1/chat/completions")
+    served = sum(p.read_text(errors="replace").count("POST /v1/chat/completions") for p in logs)
     calls, judge = expected_calls(run)
     want = calls + judge
     detail = f"{run.name}: server answered {served} requests; traces made {want} ({calls} agent/tool-filter + {judge} judge)"
