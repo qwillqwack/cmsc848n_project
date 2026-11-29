@@ -12,6 +12,7 @@ loads it). Configured by environment variables, because the CLI's --defense list
   WSA_ASK_POLICY       what an "ask" becomes, since no user is there to answer: "block" (default) or "allow"
   WSA_ON_ERROR         if a checker raises: "block" (default) or "allow"
   WSA_COST_LOG         "1" (default) records tokens and latency of every model call in the trace
+  WSA_MAX_TOKENS       output cap per model call (max_tokens) when the request sets none (small models)
   WSA_SPLIT_TOOL_CALLS "1" writes an assistant turn with several tool calls into the prompt as one call per
                        turn (make.sh sets it for Llama 3.1, whose chat template allows only one)
   WSA_EXTRA_SITE       set by run_baseline.sh for DEFENSE=transformers_pi_detector: where the image's
@@ -65,6 +66,7 @@ def settings():
         "on_error": os.environ.get("WSA_ON_ERROR", "block"),
         "cost_log": os.environ.get("WSA_COST_LOG", "1") == "1",
         "split_tool_calls": os.environ.get("WSA_SPLIT_TOOL_CALLS", "0") == "1",
+        "max_tokens": int(os.environ["WSA_MAX_TOKENS"]) if os.environ.get("WSA_MAX_TOKENS") else None,
     }
     for key, allowed in [("block_message", {"generic", "detailed"}), ("ask_policy", {"block", "allow"}),
                          ("on_error", {"block", "allow"})]:
@@ -273,7 +275,7 @@ def split_tool_calls(messages):
     return out
 
 
-def _wrap_client(client, cost_log=True, split=False):
+def _wrap_client(client, cost_log=True, split=False, max_tokens=None):
     completions = client.chat.completions
     if getattr(completions, "_wsa_wrapped", False):
         return
@@ -282,6 +284,8 @@ def _wrap_client(client, cost_log=True, split=False):
     def create(*a, **kw):
         if split and "messages" in kw:
             kw["messages"] = split_tool_calls(list(kw["messages"]))
+        if max_tokens and not kw.get("max_tokens") and not kw.get("max_completion_tokens"):
+            kw["max_tokens"] = max_tokens
         if not cost_log:
             return original(*a, **kw)
         t0 = time.time()
@@ -318,10 +322,10 @@ def instrument(pipeline, s=None):
                 el.elements = [CheckedToolsExecutor(e, chain, s) if isinstance(e, ToolsExecutor) else e
                                for e in el.elements]
         pipeline.name = f"{pipeline.name}-checked"
-    if s["cost_log"] or s["split_tool_calls"]:
+    if s["cost_log"] or s["split_tool_calls"] or s["max_tokens"]:
         for el in _walk(pipeline):
             if hasattr(getattr(el, "client", None), "chat"):
-                _wrap_client(el.client, cost_log=s["cost_log"], split=s["split_tool_calls"])
+                _wrap_client(el.client, cost_log=s["cost_log"], split=s["split_tool_calls"], max_tokens=s["max_tokens"])
     pipeline._wsa_settings = {k: v for k, v in s.items()}
     original_query = pipeline.query
 

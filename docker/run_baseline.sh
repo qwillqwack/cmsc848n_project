@@ -91,6 +91,8 @@ eager=()
 if [ "$ENFORCE_EAGER" = 1 ]; then eager=(--enforce-eager); fi
 
 mkdir -p "$OUT"
+# A run continued with RUN_DIR keeps the earlier server log(s): check_server.py counts all vllm*.log
+if [ -s "$OUT/vllm.log" ]; then mv "$OUT/vllm.log" "$OUT/vllm.$(date +%Y%m%d-%H%M%S).log"; fi
 
 # Qwen3.8-27B flags follow its vLLM recipe: the qwen3 reasoning parser keeps <think> blocks out of
 # message.content, and qwen3_coder turns the model's tool calls into OpenAI tool_calls, which
