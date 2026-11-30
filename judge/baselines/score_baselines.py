@@ -1,4 +1,4 @@
-"""Outside defenses as offline checkers on the call dataset (Dr. Huang's midterm ask 2).
+"""Outside defenses as offline checkers on the call dataset (midterm feedback, ask 2).
 
 Three published defenses, reimplemented on our own Qwen3.8-27B server (the same weights as our judge), so
 the comparison is about the method and not the model. Each writes <out-dir>/<name>.none.jsonl with one

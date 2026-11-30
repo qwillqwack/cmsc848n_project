@@ -1,4 +1,4 @@
-"""Checkers on the call dataset, the way Dr. Huang asked for it (midterm feedback, ask 3):
+"""Checkers on the call dataset, as the midterm feedback asked (ask 3):
 
   * real-only numbers first: real hijacks vs real legit calls. Fake hijacks are reported separately.
   * v1 fakes (note always at the end of the last output) next to v2 fakes (note anywhere, varied wording,

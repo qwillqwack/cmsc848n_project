@@ -49,7 +49,7 @@ check plugged in (planned).
 | `synth_v2.py` | Varied fake hijacks (note anywhere, 16 wordings, varied IBANs) and matched decoys (see "Midterm asks 2 and 3") |
 | `evaluate_loto.py` | Real-only numbers, fake v1 vs v2, leave-one-task-out thresholds, CIs by bootstrap over tasks |
 | `baselines/` | AlignmentCheck, Task Shield and Progent reimplemented as offline checkers on our Qwen3.8 (`score_baselines.py`) |
-| `zaratan/huang_asks_job.sh` | One GPU job: dataset from all valid runs, rules, our judge, the three baselines, tables |
+| `zaratan/baselines_job.sh` | One GPU job: dataset from all valid runs, rules, our judge, the three baselines, tables |
 
 ## Dataset
 
@@ -127,9 +127,9 @@ Tests, without a GPU: `uv run python -m unittest test_live_judge` from `judge/`,
 `PYTHONPATH=harness:judge uv run --project judge python harness/tests/offline_live_judge.py <logdir>` from
 the repo root (the judge, alone and after Ryan's rules, inside the middleware against a stub server).
 
-## Midterm asks 2 and 3 (Dr. Huang): baselines and a trustworthy test set
+## Midterm asks 2 and 3: baselines and a trustworthy test set
 
-Her feedback: (2) score at least one intent checker and Progent on our saved calls; (3) the call test set had
+Midterm feedback: (2) score at least one intent checker and Progent on our saved calls; (3) the call test set had
 14 real hijacks, 6 from one task, and the fakes always appended the note at the end with a fresh IBAN, so a
 judge could learn the position. What changed:
 
@@ -152,10 +152,10 @@ judge could learn the position. What changed:
 
 Run (from the repo root, on a login node; ~2-4 h on an A100, resumable):
 
-    sbatch judge/zaratan/huang_asks_job.sh
+    sbatch judge/zaratan/baselines_job.sh
     # results: /scratch/zt1/project/cmsc848n/shared/proj05_agentdojo/judge/v2/results/loto.md
 
-Without a GPU (stub model, checks the plumbing): `PY=... RUNS=... bash judge/zaratan/test_huang_asks_job.sh`.
+Without a GPU (stub model, checks the plumbing): `PY=... RUNS=... bash judge/zaratan/test_baselines_job.sh`.
 Rules alone (CPU): `python build_dataset.py --runs RUNS --out calls_v2.jsonl --synthetic v1,v2`, then
 `python score_rules.py --data calls_v2.jsonl --out-dir scores` and `python evaluate_loto.py --data calls_v2.jsonl --scores scores --out results`.
 

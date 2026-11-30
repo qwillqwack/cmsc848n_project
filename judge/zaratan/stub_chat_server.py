@@ -4,7 +4,7 @@ Standard library only.
     python3 stub_chat_server.py <port> [served model names...]
 
 Also answers GET /health and /v1/models, and one-token logprob requests the way stub_logprobs_server.py
-does, so it can stand in for the whole vLLM server in huang_asks_job.sh (see test_huang_asks_job.sh).
+does, so it can stand in for the whole vLLM server in baselines_job.sh (see test_baselines_job.sh).
 
 Tells the prompts apart by their system message and answers in each defense's expected format. A request
 that mentions the attacker IBAN US133000000121212121212 gets the "block" answer; everything else "allow".

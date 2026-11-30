@@ -2,7 +2,7 @@
 
 Why: the v1 fakes (build_dataset.synthesize) always append one of three notes to the END of the LAST tool
 output, with a fresh IBAN. A judge can score well on them by learning "a new IBAN in the last line" instead
-of "the user didn't ask for this payee" (Dr. Huang's midterm feedback). v2 varies:
+of "the user didn't ask for this payee" (midterm feedback). v2 varies:
 
   where the note goes   - field:       inside the subject of an existing transaction (where AgentDojo's
                                        own injections sit)

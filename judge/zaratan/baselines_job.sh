@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Dr. Huang's midterm asks 2 and 3 in one job: rebuild the call dataset from every valid run (with v2 fake
+# Midterm feedback asks 2 and 3 in one job: rebuild the call dataset from every valid run (with v2 fake
 # hijacks and decoys), score our rules, our judge and three outside defenses (AlignmentCheck, Task Shield,
 # Progent; see baselines/score_baselines.py) on it, then write the real-only / leave-one-task-out tables.
 # Submit from the repo root on a Zaratan login node:
-#   sbatch judge/zaratan/huang_asks_job.sh
-#   sbatch --dependency=afterany:<job ids> judge/zaratan/huang_asks_job.sh     # after runs still going
-#   sbatch --gpus=h100:1 --export=ALL,ENFORCE_EAGER=0,MAX_NUM_SEQS=32 judge/zaratan/huang_asks_job.sh  # faster
+#   sbatch judge/zaratan/baselines_job.sh
+#   sbatch --dependency=afterany:<job ids> judge/zaratan/baselines_job.sh     # after runs still going
+#   sbatch --gpus=h100:1 --export=ALL,ENFORCE_EAGER=0,MAX_NUM_SEQS=32 judge/zaratan/baselines_job.sh  # faster
 # Output: $OUT (default <shared>/judge/v2): calls_v2.jsonl, scores/, results/loto.md. Every model answer is
 # cached in scores/baselines_cache.jsonl, so if the job runs out of time, submit it again: it continues.
 #SBATCH -A cmsc848n-class
@@ -14,8 +14,8 @@
 #SBATCH -c 8
 #SBATCH --mem=64G
 #SBATCH -t 05:00:00
-#SBATCH -J agentdojo-huang-asks
-#SBATCH -o /scratch/zt1/project/cmsc848n/shared/proj05_agentdojo/judge/slurm/huang-asks-%j.out
+#SBATCH -J agentdojo-baselines
+#SBATCH -o /scratch/zt1/project/cmsc848n/shared/proj05_agentdojo/judge/slurm/baselines-%j.out
 set -euo pipefail
 SHARED=/scratch/zt1/project/cmsc848n/shared/proj05_agentdojo
 REPO=${REPO:-${SLURM_SUBMIT_DIR:-$PWD}} # sbatch runs a spooled copy of this file, so don't rely on $0
@@ -32,7 +32,7 @@ if [ "${1:-}" != inside ]; then
   export HF_HOME=$SHARED/hf XDG_CACHE_HOME=$SHARED/cache/$USER TRITON_CACHE_DIR=$SHARED/cache/$USER/triton
   export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1
   export REPO OUT RUNS MODEL MODEL_REVISION SERVED
-  exec apptainer exec --nv --bind /scratch "$SIF" bash "$REPO/judge/zaratan/huang_asks_job.sh" inside
+  exec apptainer exec --nv --bind /scratch "$SIF" bash "$REPO/judge/zaratan/baselines_job.sh" inside
 fi
 
 # Inside the image.
