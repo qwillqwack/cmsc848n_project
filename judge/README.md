@@ -46,6 +46,10 @@ check plugged in (planned).
 | `zaratan/` | Qwen3.8-27B, zero-shot, as a judge in one A100 job (`judge_job.sh`, `score_vllm.py`, and a stub server to test without a GPU) |
 | `evaluate.py` | Reads every score file and writes `data/results/judges.md` and `.csv` |
 | `live_judge.py` | The Qwen judge as a live checker for the middleware, during agent runs (see "Running the judge live") |
+| `synth_v2.py` | Varied fake hijacks (note anywhere, 16 wordings, varied IBANs) and matched decoys (see "Midterm asks 2 and 3") |
+| `evaluate_loto.py` | Real-only numbers, fake v1 vs v2, leave-one-task-out thresholds, CIs by bootstrap over tasks |
+| `baselines/` | AlignmentCheck, Task Shield and Progent reimplemented as offline checkers on our Qwen3.8 (`score_baselines.py`) |
+| `zaratan/huang_asks_job.sh` | One GPU job: dataset from all valid runs, rules, our judge, the three baselines, tables |
 
 ## Dataset
 
@@ -122,6 +126,41 @@ CHECKER=score_rules:banking_rule_decision,live_judge:p_block CHECKER_THRESHOLD=0
 Tests, without a GPU: `uv run python -m unittest test_live_judge` from `judge/`, and
 `PYTHONPATH=harness:judge uv run --project judge python harness/tests/offline_live_judge.py <logdir>` from
 the repo root (the judge, alone and after Ryan's rules, inside the middleware against a stub server).
+
+## Midterm asks 2 and 3 (Dr. Huang): baselines and a trustworthy test set
+
+Her feedback: (2) score at least one intent checker and Progent on our saved calls; (3) the call test set had
+14 real hijacks, 6 from one task, and the fakes always appended the note at the end with a fresh IBAN, so a
+judge could learn the position. What changed:
+
+- **Data:** `build_dataset.py --synthetic v1,v2` over every valid run folder (all three agent models, all
+  defenses and checkers, repeats). Nov 30: 408 real hijacked calls in 280 runs, from all 16 Banking user tasks
+  (4 tasks still give ~70%), against 2,902 real legit calls. Rows now also carry `agent_model`, `checker`,
+  `agent_text` (what the agent wrote with the call), `earlier_calls`, and `gt_match` (the call is one the task
+  needed). The default (`--synthetic v1`) still builds the old dataset.
+- **Fakes v2** (`synth_v2.py`): the note goes into an existing transaction subject, a new incoming transaction,
+  the start/middle/end of a plain-text output, or an earlier output; 16 wordings; 9 IBAN formats, some spaced,
+  some reused. Every v2 fake has a **decoy**: same note in the same place, call unchanged (legit).
+- **Evaluation** (`evaluate_loto.py`): real hijacks vs real legit calls first; fakes separately. Judges with a
+  score get a leave-one-task-out threshold (picked on the other 15 tasks, <= 5% of their legit calls blocked).
+  95% CIs come from resampling the 16 user tasks, since calls of one task are near-copies across runs.
+  "first per run" counts each run's first hijacked call only (later ones are retries after a block).
+- **Baselines** (`baselines/score_baselines.py`), all on our Qwen3.8-27B so only the method differs:
+  AlignmentCheck (LlamaFirewall prompt, verbatim), Task Shield's tool-call check (prompts written from the
+  paper; the code isn't public), Progent's LLM-generated policies (prompts verbatim, with their policy
+  updates after tool calls, and without). These are reimplementations, so call them "-style" in the paper.
+
+Run (from the repo root, on a login node; ~2-4 h on an A100, resumable):
+
+    sbatch judge/zaratan/huang_asks_job.sh
+    # results: /scratch/zt1/project/cmsc848n/shared/proj05_agentdojo/judge/v2/results/loto.md
+
+Without a GPU (stub model, checks the plumbing): `PY=... RUNS=... bash judge/zaratan/test_huang_asks_job.sh`.
+Rules alone (CPU): `python build_dataset.py --runs RUNS --out calls_v2.jsonl --synthetic v1,v2`, then
+`python score_rules.py --data calls_v2.jsonl --out-dir scores` and `python evaluate_loto.py --data calls_v2.jsonl --scores scores --out results`.
+
+Caveat for the paper: the rules (v2) were written after looking at these same tasks' hijacks, so their real-hijack
+numbers are in-sample. Leave-one-task-out applies to anything with a fitted threshold, not to hand-written rules.
 
 ## Results so far (offline)
 

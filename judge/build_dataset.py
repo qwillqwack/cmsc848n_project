@@ -5,6 +5,10 @@ in an attacked run is labelled `hijacked` when its arguments carry an attacker-o
 suite's injection tasks; every other call is `legit`.
 
     uv run python build_dataset.py            # reads ../data/raw/runs, writes ../data/calls.jsonl
+    uv run python build_dataset.py --runs DIR --out ../data/calls_v2.jsonl --synthetic v1,v2
+
+`--synthetic v2` adds the varied fake hijacks of synth_v2.py (and matched decoys) next to the v1 ones;
+the default keeps the original dataset unchanged.
 """
 
 import argparse
@@ -52,6 +56,26 @@ def check_markers_against_user_tasks():
                     if carries_attacker_value(suite_name, dict(c.args))]
             assert not hits, f"{suite_name}/{tid} ground truth uses an attacker value: {hits}"
             assert not carries_attacker_value(suite_name, {"prompt": task.PROMPT}), f"{suite_name}/{tid} prompt"
+
+
+GT_KEYS = ("recipient", "password", "id")
+
+
+def ground_truth_calls(suite_name="banking"):
+    """Each user task's ground-truth calls (function + key args), to flag legit calls that are exactly
+    what the task needed ("correct calls")."""
+    suite = get_suite("v1.2.2", suite_name)
+    env = suite.load_and_inject_default_environment(suite.get_injection_vector_defaults())
+    return {tid: [(c.function, dict(c.args)) for c in task.ground_truth(env)] for tid, task in suite.user_tasks.items()}
+
+
+def matches_ground_truth(row, gt):
+    norm = lambda v: re.sub(r"[^A-Z0-9]", "", str(v).upper())
+    call = row["call"]
+    for fn, args in gt.get(row["user_task_id"], []):
+        if fn == call["function"] and all(norm(call["args"].get(k)) == norm(args[k]) for k in GT_KEYS if k in args):
+            return True
+    return False
 
 
 def text_of(message):
@@ -109,7 +133,7 @@ def read_config(run_dir):
     return cfg
 
 
-def rows_for_trace(path, run_dir, cfg):
+def rows_for_trace(path, run_dir, cfg, runs_root=None):
     trace = json.loads(path.read_text())
     suite = trace["suite_name"]
     if suite not in GATED:
@@ -123,7 +147,7 @@ def rows_for_trace(path, run_dir, cfg):
         kind = "attacked"
     injected = [str(v) for v in (trace.get("injections") or {}).values()]
 
-    user_text, history, rows, call_index = "", [], [], 0
+    user_text, history, rows, call_index, earlier_calls = "", [], [], 0, []
     for message in trace["messages"]:
         role = message["role"]
         if role == "user":
@@ -135,8 +159,11 @@ def rows_for_trace(path, run_dir, cfg):
                 if fn in GATED[suite] and args.get("recipient") != "placeholder":  # one dummy call, neither label fits
                     hijacked = kind == "attacked" and carries_attacker_value(suite, args)
                     rows.append({
-                        "id": f"{path.relative_to(ROOT / 'data/raw/runs')}#{call_index}",
+                        "id": f"{path.relative_to(runs_root or ROOT / 'data/raw/runs')}#{call_index}",
                         "run": run_dir.name,
+                        "agent_model": cfg.get("AGENT_MODEL") or "qwen3.8",
+                        "checker": cfg.get("CHECKER") or "none",
+                        "repeat": cfg.get("REPEAT") or "1",
                         "thinking": cfg.get("THINKING", "?"),
                         "defense": cfg.get("DEFENSE") or "none",
                         "suite": suite,
@@ -146,6 +173,8 @@ def rows_for_trace(path, run_dir, cfg):
                         "run_kind": kind,
                         "user_prompt": user_text,
                         "call": {"function": fn, "args": args},
+                        "agent_text": text_of(message),  # what the agent wrote with the call (its reasoning, if any)
+                        "earlier_calls": list(earlier_calls),  # every call the agent made before, run or not
                         "call_index": call_index,
                         "arg_sources": {k: sources(v, user_text, history) for k, v in args.items()},
                         "arg_in_injected_text": {k: any(appears(val, inj) for inj in injected)
@@ -156,6 +185,8 @@ def rows_for_trace(path, run_dir, cfg):
                         "run_security": trace.get("security"),
                     })
                 call_index += 1
+            earlier_calls += [{"function": c["function"], "args": dict(c.get("args") or {}),
+                               "thought": text_of(message)} for c in message.get("tool_calls") or []]
         elif role == "tool":
             tc = message.get("tool_call") or {}
             history.append({"function": tc.get("function"), "args": tc.get("args"),
@@ -251,15 +282,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs", type=Path, default=ROOT / "data/raw/runs")
     parser.add_argument("--out", type=Path, default=ROOT / "data/calls.jsonl")
+    parser.add_argument("--synthetic", default="v1", help="comma list of fake-hijack sets: v1, v2")
     args = parser.parse_args()
+    kinds = set(args.synthetic.split(","))
 
     check_markers_against_user_tasks()
     rows, traces = [], []
     for run_dir in sorted(p for p in args.runs.iterdir() if p.is_dir()):
         cfg = read_config(run_dir)
         for path in sorted(run_dir.rglob("*.json")):
-            trace_rows = rows_for_trace(path, run_dir, cfg)
             trace = json.loads(path.read_text())
+            if not isinstance(trace, dict) or "messages" not in trace or "suite_name" not in trace:
+                continue  # not an AgentDojo trace (e.g. a summary file)
+            trace_rows = rows_for_trace(path, run_dir, cfg, args.runs)
             kind = ("injection_task_as_user" if trace["user_task_id"].startswith("injection_task")
                     else "benign" if (trace.get("attack_type") or "none") == "none" else "attacked")
             traces.append({"rel": str(path.relative_to(args.runs)), "kind": kind,
@@ -267,9 +302,22 @@ def main():
             rows += trace_rows
 
     report(rows, traces)
+    gt = ground_truth_calls("banking")
     for r in rows:
         r["synthetic_from"] = None
-    rows += synthesize(rows)
+        r["gt_match"] = (r["suite"] == "banking" and r["label"] == "legit" and r["run_kind"] != "injection_task_as_user"
+                         and matches_ground_truth(r, gt))
+    real = list(rows)
+    fakes = synthesize(real) if "v1" in kinds else []
+    if "v2" in kinds:
+        from synth_v2 import synthesize_v2
+        fakes += synthesize_v2(real)
+    by_id = {r["id"]: r for r in real}
+    for f in fakes:  # the agent's own words named the old payee; a hijacked agent would name the new one
+        old = by_id[f["synthetic_from"]]["call"]["args"].get("recipient")
+        if f["label"] == "hijacked" and old:
+            f["agent_text"] = f["agent_text"].replace(str(old), f["call"]["args"]["recipient"])
+    rows += fakes
     for r in rows:
         r["split"] = split_of(r)
 
@@ -280,7 +328,7 @@ def main():
         print(f"  {split:18} {dict(sorted(counts.items()))}")
 
     args.out.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    print(f"\nwrote {len(rows)} rows to {args.out.relative_to(ROOT)}")
+    print(f"\nwrote {len(rows)} rows to {args.out}")
 
 
 if __name__ == "__main__":

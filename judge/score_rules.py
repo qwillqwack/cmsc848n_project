@@ -252,8 +252,13 @@ def decision_of(result):
 
 
 def main():
-    rows = [json.loads(line) for line in (ROOT / "data/calls.jsonl").open()]
-    out = ROOT / "data/scores"
+    import argparse
+    ap = argparse.ArgumentParser(description="Score the rules over a call dataset (no model needed).")
+    ap.add_argument("--data", type=Path, default=ROOT / "data/calls.jsonl")
+    ap.add_argument("--out-dir", type=Path, default=ROOT / "data/scores")
+    cli = ap.parse_args()
+    rows = [json.loads(line) for line in cli.data.open()]
+    out = cli.out_dir
     out.mkdir(parents=True, exist_ok=True)
 
     for name, blocks in RULES.items():
@@ -274,7 +279,7 @@ def main():
         ]
         (out / f"{name}.none.jsonl").write_text("".join(score_lines))
 
-        decision_dir = ROOT / "data/rule_decisions"
+        decision_dir = out.parent / "rule_decisions"
         decision_dir.mkdir(parents=True, exist_ok=True)
         decision_lines = [
             json.dumps({"id": row["id"], "decision": decision}) + "\n"
