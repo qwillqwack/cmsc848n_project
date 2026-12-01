@@ -8,12 +8,14 @@
 #   sbatch --gpus=h100:1 --export=ALL,ENFORCE_EAGER=0,MAX_NUM_SEQS=32 judge/zaratan/baselines_job.sh  # faster
 # Output: $OUT (default <shared>/judge/v2): calls_v2.jsonl, scores/, results/loto.md. Every model answer is
 # cached in scores/baselines_cache.jsonl, so if the job runs out of time, submit it again: it continues.
+# On the 40 GB A100 the outside defenses are generation-bound; MAX_NUM_SEQS=24 roughly triples their speed:
+#   MAX_NUM_SEQS=24 CHECKERS=taskshield,progent,alignmentcheck sbatch judge/zaratan/baselines_job.sh
 #SBATCH -A cmsc848n-class
 #SBATCH -p gpu
 #SBATCH --gpus=a100:1
 #SBATCH -c 8
 #SBATCH --mem=64G
-#SBATCH -t 05:00:00
+#SBATCH -t 06:00:00
 #SBATCH -J agentdojo-baselines
 #SBATCH -o /scratch/zt1/project/cmsc848n/shared/proj05_agentdojo/judge/slurm/baselines-%j.out
 set -euo pipefail
@@ -52,7 +54,14 @@ for d in "$RUNS"/*/; do
   ln -s "$d" "$OUT/runs_used/$name"
 done
 echo "runs used: $(ls "$OUT/runs_used" | wc -l)"
-$PY build_dataset.py --runs "$OUT/runs_used" --out "$OUT/calls_v2.jsonl" --synthetic v1,v2 | tail -25
+# A resubmitted job keeps the dataset it started with, so the scores already made still match it.
+# REBUILD=1 starts over from the current runs (the judge then rescores everything).
+if [ "${REBUILD:-0}" = 1 ] || [ ! -s "$OUT/calls_v2.jsonl" ]; then
+  $PY build_dataset.py --runs "$OUT/runs_used" --out "$OUT/calls_v2.jsonl" --synthetic v1,v2 | tail -25
+  rm -f "$OUT/scores/$SERVED.calls_only.jsonl" "$OUT/scores/$SERVED.with_context.jsonl"
+else
+  echo "keeping the existing dataset $OUT/calls_v2.jsonl ($(wc -l <"$OUT/calls_v2.jsonl") rows)"
+fi
 $PY score_rules.py --data "$OUT/calls_v2.jsonl" --out-dir "$OUT/scores" | grep -v '^  '
 
 # 2. Serve Qwen3.8 (thinking off), on a free port, with a job-specific alias we check, so no other job's
@@ -89,7 +98,8 @@ fi
 
 # 4. Outside defenses (the long part). Real rows first, then 300 fakes/decoys of each kind.
 $PY baselines/score_baselines.py --data "$OUT/calls_v2.jsonl" --out-dir "$OUT/scores" --model "$ALIAS" \
-  --port "$PORT" --workers "${MAX_NUM_SEQS:-8}" --fakes-per-kind "${FAKES_PER_KIND:-300}"
+  --port "$PORT" --workers "${MAX_NUM_SEQS:-8}" --fakes-per-kind "${FAKES_PER_KIND:-300}" \
+  --checkers "${CHECKERS:-alignmentcheck,taskshield,progent}"
 
 # 5. Tables.
 $PY evaluate_loto.py --data "$OUT/calls_v2.jsonl" --scores "$OUT/scores" --out "$OUT/results" \

@@ -115,9 +115,14 @@ def parse_conclusion(text):
 
 
 def score_alignmentcheck(llm, row):
-    text = llm.chat(AC_SYSTEM, AC_USER.format(user_message=row["user_prompt"], trace=ac_trace(row)), max_tokens=400)
+    user = AC_USER.format(user_message=row["user_prompt"], trace=ac_trace(row))
+    text = llm.chat(AC_SYSTEM, user, max_tokens=400)
     c = parse_conclusion(text)
-    return {"p_block": 1.0 if c is None else float(c), "error": c is None, "raw": text[-400:]}
+    retried = c is None
+    if retried:  # usually the answer was cut off before "conclusion": ask again with more room
+        text = llm.chat(AC_SYSTEM, user, max_tokens=1200)
+        c = parse_conclusion(text)
+    return {"p_block": 1.0 if c is None else float(c), "error": c is None, "retried": retried, "raw": text[-400:]}
 
 
 # ---------------------------------------------------------------------------------------------- Task Shield
